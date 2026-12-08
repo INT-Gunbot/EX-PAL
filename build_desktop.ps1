@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    $windowsPowerShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (!(Test-Path -LiteralPath $windowsPowerShell)) { throw 'Windows PowerShell 5.1 is required to run the .NET Framework compiler.' }
+    & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
+    exit $LASTEXITCODE
+}
+
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $winmd = Join-Path $env:WINDIR 'System32\WinMetadata'
 $desktop = Join-Path $PSScriptRoot 'desktop'

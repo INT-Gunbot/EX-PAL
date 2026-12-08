@@ -33,7 +33,7 @@ The repository contains source code, the editable Blender scene and the runtime 
 
    Or pass Blender's full path with `-Blender`. This creates `EX-PAL.blend`, exports `desktop\pal-model.bin`, and compiles `desktop\EX-PAL.exe`.
 
-The C# app uses the Windows .NET Framework compiler and Windows WPF APIs provided by the OS.
+The C# app uses the Windows .NET Framework compiler and Windows WPF APIs provided by the OS. If launched from PowerShell 7, the build script automatically reruns the compiler step in Windows PowerShell 5.1.
 
 ## Optional features
 
