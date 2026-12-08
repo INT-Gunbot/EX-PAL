@@ -1,0 +1,94 @@
+{
+  "wave": {
+    "start": 1,
+    "count": 206
+  },
+  "nod": {
+    "start": 245,
+    "count": 78
+  },
+  "idle": {
+    "start": 421,
+    "count": 132
+  },
+  "curious": {
+    "start": 555,
+    "count": 108
+  },
+  "cheer": {
+    "start": 665,
+    "count": 90
+  },
+  "sleepy": {
+    "start": 757,
+    "count": 144
+  },
+  "scan": {
+    "start": 903,
+    "count": 144
+  },
+  "stretch": {
+    "start": 1049,
+    "count": 126
+  },
+  "surprise": {
+    "start": 1177,
+    "count": 96
+  },
+  "dance": {
+    "start": 1275,
+    "count": 180
+  },
+  "sixseven": {
+    "start": 1457,
+    "count": 156
+  },
+  "bow": {
+    "start": 1615,
+    "count": 120
+  },
+  "turn": {
+    "start": 1737,
+    "count": 144
+  },
+  "glide": {
+    "start": 1883,
+    "count": 138
+  },
+  "peek": {
+    "start": 2023,
+    "count": 144
+  },
+  "shimmy": {
+    "start": 2169,
+    "count": 108
+  },
+  "music": {
+    "start": 2279,
+    "count": 120
+  },
+  "robotdance": {
+    "start": 2401,
+    "count": 480
+  },
+  "chacha": {
+    "start": 2883,
+    "count": 360
+  },
+  "moonwalk": {
+    "start": 3245,
+    "count": 420
+  },
+  "arcadevictory": {
+    "start": 3667,
+    "count": 300
+  },
+  "gamepad": {
+    "start": 3969,
+    "count": 360
+  },
+  "popcorn": {
+    "start": 4331,
+    "count": 420
+  }
+}

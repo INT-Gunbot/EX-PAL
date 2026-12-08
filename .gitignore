@@ -1,0 +1,24 @@
+# Build output
+desktop/EX-PAL.exe
+desktop/*.pdb
+desktop/*.zip
+*.zip
+
+# User data, credentials, logs and temporary files
+.workbuddy/
+*.log
+*.jsonl
+desktop/selftest-result.txt
+desktop/__pycache__/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+voice/
+preferences.bin
+agent-session.json
+
+# Local renders and preview exports
+*.mp4
+*.png
+desktop/sprites/

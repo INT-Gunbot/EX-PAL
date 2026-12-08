@@ -1,0 +1,8 @@
+* text=auto
+*.blend binary
+*.bin binary
+*.dll binary
+*.exe binary
+*.mp4 binary
+*.png binary
+*.zip binary
