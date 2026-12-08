@@ -1,8 +1,20 @@
 # EX-PAL
 
+**English** · [简体中文](README.zh-CN.md)
+
 **A Windows desktop companion with an animated, rigged 3D robot.** EX-PAL can react to music, video, games and local agent activity; chat, voice, expressions and motion controls are optional.
 
 EX-PAL is an unofficial fan-made project inspired by PAL as shown in the Bilibili modeling video [BV1VN41177VT](https://www.bilibili.com/video/BV1VN41177VT). It is not affiliated with or endorsed by the rights holders of Ultraman or Gaia.
+
+## Gallery
+
+![EX-PAL robot dance](docs/media/robot-dance.gif)
+
+| Front view | Expressions |
+| --- | --- |
+| ![Front view of EX-PAL](docs/media/front.png) | ![EX-PAL expression sheet](docs/media/expressions.png) |
+
+[Robot dance video (MP4)](docs/media/robot-dance.mp4)
 
 ## Build and run
 
@@ -25,10 +37,6 @@ The repository contains source code, the editable Blender scene and the runtime 
 
    ```powershell
    .\build.ps1 -Blender "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
-   ```
-
-   ```powershell
-   .\build.ps1
    ```
 
    Or pass Blender's full path with `-Blender`. This creates `EX-PAL.blend`, exports `desktop\pal-model.bin`, and compiles `desktop\EX-PAL.exe`.
