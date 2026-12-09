@@ -118,7 +118,9 @@ def main():
             text = request["text"]
             out = request["out"]
             rate = request.get("rate", 0)
-            if engine == "kokoro":
+            if engine == "warmup":
+                kokoro.ensure()
+            elif engine == "kokoro":
                 kokoro.speak(text, request.get("sid"), rate, out)
             elif engine == "edge":
                 threading.Thread(target=_run_edge, args=(edge, request), daemon=True).start()

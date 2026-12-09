@@ -16,6 +16,7 @@ public sealed class PalPreferences
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EX-PAL", "preferences.bin");
 
     public string ApiKey { get; set; }
+    public string ScheduledTasks { get; set; }
     public bool UseWorkBuddyChat { get; set; }
     public string WorkBuddyModel { get; set; }
     public bool UseAgentChat { get; set; }
@@ -30,6 +31,7 @@ public sealed class PalPreferences
     public bool WebSearch { get; set; }
     public string BraveSearchKey { get; set; }
     public bool DesktopActions { get; set; }
+    public bool DesktopWithoutConfirmation { get; set; }
     public string PersonaPrompt { get; set; }
     public bool ReadReplies { get; set; }
     public bool VoiceAutoSend { get; set; }
@@ -163,6 +165,44 @@ public sealed class PetSettings : Window
         var voicePage = AddPage(navigation, panels, "语音");
         var webPage = AddPage(navigation, panels, "联网搜索");
         var integrationsPage = AddPage(navigation, panels, "联动与动作");
+        var schedulePage = AddPage(navigation, panels, "定时任务");
+        schedulePage.Children.Add(new TextBlock
+        {
+            Text = "帕尔运行时，每天到点把事务交给当前对话后端。左侧填写时间，右侧填写任务。",
+            Foreground = PalColors.Muted, TextWrapping = TextWrapping.Wrap
+        });
+        var scheduleRows = new StackPanel();
+        var scheduledEntries = new List<Tuple<ComboBox, ComboBox, TextBox>>();
+        schedulePage.Children.Add(scheduleRows);
+        Func<TimeSpan, string, TextBox> addScheduledEntry = (time, text) =>
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var hour = ScheduleTimePicker(24, time.Hours, "小时");
+            var minute = ScheduleTimePicker(60, time.Minutes, "分钟");
+            var task = new TextBox { Text = text, MinWidth = 100, Margin = new Thickness(6, 0, 6, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(task, "事务");
+            var remove = new Button { Content = "删除", Padding = new Thickness(6, 2, 6, 2) };
+            var entry = Tuple.Create(hour, minute, task);
+            remove.Click += delegate { scheduledEntries.Remove(entry); scheduleRows.Children.Remove(row); };
+            DockPanel.SetDock(remove, Dock.Right);
+            row.Children.Add(remove);
+            row.Children.Add(hour);
+            row.Children.Add(new TextBlock { Text = ":", VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(3, 0, 3, 0), Foreground = PalColors.Text });
+            row.Children.Add(minute);
+            row.Children.Add(task);
+            scheduledEntries.Add(entry);
+            scheduleRows.Children.Add(row);
+            return task;
+        };
+        foreach (var task in PetSchedule.Parse(preferences.ScheduledTasks) ??
+            new List<KeyValuePair<TimeSpan, string>>())
+            addScheduledEntry(task.Key, task.Value);
+        var addTask = new Button { Content = "+ 新增任务", HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 8, 0, 0) };
+        addTask.Click += delegate { addScheduledEntry(DateTime.Now.TimeOfDay, "").Focus(); };
+        schedulePage.Children.Add(addTask);
+
         navigation.SelectionChanged += delegate
         {
             if (navigation.SelectedIndex < 0) return;
@@ -191,11 +231,41 @@ public sealed class PetSettings : Window
             Foreground = PalColors.Muted });
         var buddyModel = AddChatField(buddyPanel, "WorkBuddy 模型 ID",
             String.IsNullOrWhiteSpace(preferences.WorkBuddyModel) ? PetWorkBuddyChat.DefaultModel : preferences.WorkBuddyModel);
-        buddyPanel.Children.Add(new TextBlock
+        var buddyStatus = new TextBlock
         {
-            Text = "首次使用：在普通终端运行一次 codebuddy，按提示完成浏览器登录。",
+            Text = "首次使用请登录 WorkBuddy CLI。测试连接会用所选模型发送一句简短消息。",
             Foreground = PalColors.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0)
-        });
+        };
+        var buddyButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        var openBuddy = new Button { Content = "登录 CLI", Padding = new Thickness(8, 4, 8, 4) };
+        var testBuddy = new Button { Content = "测试连接", Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(8, 0, 0, 0) };
+        openBuddy.Click += delegate { buddyStatus.Text = PetWorkBuddyChat.OpenCliLogin(); };
+        testBuddy.Click += async delegate
+        {
+            string testModel = buddyModel.Text.Trim();
+            if (testModel.Length == 0) { buddyStatus.Text = "请填写 WorkBuddy 模型 ID。"; return; }
+            testBuddy.IsEnabled = false;
+            buddyStatus.Text = "正在等待 WorkBuddy 回复…";
+            try
+            {
+                buddyStatus.Text = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    string error;
+                    string reply = PetWorkBuddyChat.Reply("只回复 OK。", new Dictionary<string, string>[0], "", testModel, null, out error, 30000);
+                    return String.IsNullOrWhiteSpace(reply) ? error ?? "未收到回复，请重试。" : "连接成功，可以保存设置。";
+                });
+            }
+            catch (Exception)
+            {
+                buddyStatus.Text = "连接测试失败，请确认 WorkBuddy 正在运行后重试。";
+            }
+            finally { testBuddy.IsEnabled = true; }
+        };
+        buddyButtons.Children.Add(openBuddy);
+        buddyButtons.Children.Add(testBuddy);
+        buddyPanel.Children.Add(buddyButtons);
+        buddyPanel.Children.Add(buddyStatus);
         panel.Children.Add(buddyPanel);
         var compatible = Option("使用 OpenAI 兼容服务（例如腾讯云 Token Plan）", preferences.UseCompatibleChat);
         panel.Children.Add(compatible);
@@ -234,6 +304,8 @@ public sealed class PetSettings : Window
         workbuddy.Checked += delegate { updateProvider(); };
         workbuddy.Unchecked += delegate { updateProvider(); };
         updateProvider();
+        panel.Children.Add(new TextBlock { Text = "每次对话使用一个后端。双选时优先 DeepSeek Agent。要用 WorkBuddy 对话，请先取消勾选 DeepSeek Agent。两者的工作状态可以同时跟随。",
+            TextWrapping = TextWrapping.Wrap, Foreground = PalColors.Muted, Margin = new Thickness(0, 8, 0, 0) });
         panel.Children.Add(new TextBlock { Text = "密钥由当前 Windows 用户加密保存。",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12), Foreground = PalColors.Muted });
         var tools = Option("允许对话调用帕尔工具（所选模型需支持工具调用）", preferences.ChatTools);
@@ -250,8 +322,17 @@ public sealed class PetSettings : Window
         webPage.Children.Add(braveKey);
         webPage.Children.Add(new TextBlock { Text = "填入密钥后，直接搜索会在气泡中显示最多三条网页结果。没有可用的搜索接口时，会打开浏览器搜索。",
             Foreground = PalColors.Muted, TextWrapping = TextWrapping.Wrap });
-        var desktopActions = Option("允许电脑操作（每次执行前确认）", preferences.DesktopActions);
+        var desktopActions = Option("允许电脑操作", preferences.DesktopActions);
         panel.Children.Add(desktopActions);
+        var desktopWithoutConfirmation = Option("免确认执行电脑操作", preferences.DesktopWithoutConfirmation);
+        desktopWithoutConfirmation.IsEnabled = desktopActions.IsChecked == true;
+        desktopActions.Checked += delegate { desktopWithoutConfirmation.IsEnabled = true; };
+        desktopActions.Unchecked += delegate
+        {
+            desktopWithoutConfirmation.IsChecked = false;
+            desktopWithoutConfirmation.IsEnabled = false;
+        };
+        panel.Children.Add(desktopWithoutConfirmation);
         panel.Children.Add(new TextBlock { Text = "人设提示词", Foreground = PalColors.Cyan,
             FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 5) });
         var persona = new TextBox
@@ -411,7 +492,20 @@ public sealed class PetSettings : Window
                 status.Text = "请填写完整的 HTTPS 接口地址、模型 ID 和兼容服务密钥。";
                 return;
             }
-            var chosen = new PalPreferences { ApiKey = key.Password.Trim(), UseWorkBuddyChat = useBuddy && !useAgent,
+            var scheduleLines = new List<string>();
+            foreach (var entry in scheduledEntries)
+            {
+                int hour, minute;
+                if (!Int32.TryParse(entry.Item1.Text, out hour) || hour < 0 || hour > 23 ||
+                    !Int32.TryParse(entry.Item2.Text, out minute) || minute < 0 || minute > 59 ||
+                    String.IsNullOrWhiteSpace(entry.Item3.Text))
+                {
+                    status.Text = "请填写事务，小时须为 0–23，分钟须为 0–59。";
+                    return;
+                }
+                scheduleLines.Add(new TimeSpan(hour, minute, 0).ToString(@"hh\:mm") + " | " + entry.Item3.Text.Trim());
+            }
+            var chosen = new PalPreferences { ScheduledTasks = String.Join("\n", scheduleLines), ApiKey = key.Password.Trim(), UseWorkBuddyChat = useBuddy && !useAgent,
                 WorkBuddyModel = buddyModel.Text.Trim(), UseAgentChat = useAgent,
                 AgentWorkspace = agentWorkspace.Text.Trim(), QuickAgent = quickAgent.IsChecked == true,
                 UseCompatibleChat = compatible.IsChecked == true && !useBuddy && !useAgent,
@@ -419,6 +513,7 @@ public sealed class PetSettings : Window
                 CompatibleKey = compatibleKey.Password.Trim(), ChatTools = tools.IsChecked == true,
                 WebSearch = webSearch.IsChecked == true, BraveSearchKey = braveKey.Password.Trim(),
                 DesktopActions = desktopActions.IsChecked == true,
+                DesktopWithoutConfirmation = desktopActions.IsChecked == true && desktopWithoutConfirmation.IsChecked == true,
                 PersonaPrompt = persona.Text.Trim(),
                 ReadReplies = read.IsChecked == true, VoiceAutoSend = voiceAutoSend.IsChecked == true,
                 QuickAgentVoice = quickAgentVoice.IsChecked == true,
@@ -441,6 +536,7 @@ public sealed class PetSettings : Window
                 status.Text = "无法保存设置，请确认 Windows 用户目录可写。";
                 return;
             }
+            preferences.ScheduledTasks = chosen.ScheduledTasks;
             preferences.ApiKey = chosen.ApiKey;
             preferences.UseWorkBuddyChat = chosen.UseWorkBuddyChat;
             preferences.WorkBuddyModel = chosen.WorkBuddyModel;
@@ -456,6 +552,7 @@ public sealed class PetSettings : Window
             preferences.WebSearch = chosen.WebSearch;
             preferences.BraveSearchKey = chosen.BraveSearchKey;
             preferences.DesktopActions = chosen.DesktopActions;
+            preferences.DesktopWithoutConfirmation = chosen.DesktopWithoutConfirmation;
             preferences.PersonaPrompt = chosen.PersonaPrompt;
             preferences.ReadReplies = chosen.ReadReplies;
             preferences.VoiceAutoSend = chosen.VoiceAutoSend;
@@ -479,6 +576,15 @@ public sealed class PetSettings : Window
             braveKey.Clear();
             previewVoice.Dispose();
         };
+    }
+
+    private static ComboBox ScheduleTimePicker(int count, int value, string name)
+    {
+        var picker = new ComboBox { IsEditable = true, Width = 54, MaxDropDownHeight = 200,
+            ItemsSource = Enumerable.Range(0, count).Select(number => number.ToString("D2")).ToArray(),
+            SelectedIndex = value };
+        System.Windows.Automation.AutomationProperties.SetName(picker, name);
+        return picker;
     }
 
     private static StackPanel AddPage(ListBox navigation, List<StackPanel> panels, string title)

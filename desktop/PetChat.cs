@@ -45,6 +45,7 @@ internal static class PalColors
 
 public sealed class PetReplyBubble
 {
+    private static readonly TimeSpan AfterSpeech = TimeSpan.FromSeconds(3);
     private readonly Popup popup;
     private readonly TextBlock message;
     private readonly StackPanel shortcuts = new StackPanel { Orientation = Orientation.Horizontal,
@@ -52,8 +53,10 @@ public sealed class PetReplyBubble
     private readonly DispatcherTimer timer = new DispatcherTimer();
     private TaskCompletionSource<bool> desktopApproval;
     private bool agentReply;
+    private bool workApproval;
 
     public bool IsOpen { get { return popup.IsOpen; } }
+    internal bool HasPendingApproval { get { return desktopApproval != null || workApproval; } }
 
     public PetReplyBubble(FrameworkElement pet)
     {
@@ -98,6 +101,7 @@ public sealed class PetReplyBubble
     {
         if (String.IsNullOrWhiteSpace(text)) return;
         agentReply = false;
+        workApproval = false;
         DismissDesktopApproval();
         shortcuts.Visibility = Visibility.Collapsed;
         ((UIElement)popup.Child).IsHitTestVisible = false;
@@ -113,6 +117,7 @@ public sealed class PetReplyBubble
         if (String.IsNullOrWhiteSpace(text)) return;
         if (!agentReply)
         {
+            workApproval = false;
             DismissDesktopApproval();
             shortcuts.Children.Clear();
             var dismiss = Shortcut("收起", false);
@@ -130,13 +135,37 @@ public sealed class PetReplyBubble
     internal void AgentReadingFinished(string text)
     {
         if (!agentReply || !popup.IsOpen || message.Text != text) return;
-        timer.Interval = TimeSpan.FromSeconds(2);
+        timer.Stop();
+        timer.Interval = AfterSpeech;
         timer.Start();
     }
 
-    internal void HideTransient()
+    internal void HoldForReading()
     {
-        if (!agentReply) Hide();
+        if (!popup.IsOpen) return;
+        timer.Stop();
+    }
+
+    internal void ReadingFinished(string text)
+    {
+        if (agentReply || !popup.IsOpen || message.Text != text) return;
+        timer.Stop();
+        timer.Interval = AfterSpeech;
+        timer.Start();
+    }
+
+    internal void FollowPet()
+    {
+        if (!popup.IsOpen) return;
+        // WPF only recalculates an open popup's placement when a placement property changes.
+        double offset = popup.HorizontalOffset;
+        popup.HorizontalOffset = offset + 1;
+        popup.HorizontalOffset = offset;
+    }
+
+    internal void HideWorkApproval()
+    {
+        if (workApproval) Hide();
     }
 
     internal void ShowWithSources(string text, IReadOnlyList<PetChatProtocol.WebSource> sources)
@@ -165,6 +194,7 @@ public sealed class PetReplyBubble
     {
         DismissDesktopApproval();
         ShowChoices(text, "前往确认", "稍后", () => { Hide(); open(); }, Hide);
+        workApproval = true;
     }
 
     internal Task<bool> ConfirmDesktop(string text)
@@ -195,6 +225,7 @@ public sealed class PetReplyBubble
     private void ShowChoices(string text, string accept, string cancel, Action yes, Action no)
     {
         agentReply = false;
+        workApproval = false;
         timer.Stop();
         message.Text = text;
         shortcuts.Children.Clear();
@@ -212,6 +243,7 @@ public sealed class PetReplyBubble
     public void Hide()
     {
         agentReply = false;
+        workApproval = false;
         timer.Stop();
         popup.IsOpen = false;
         DismissDesktopApproval();
@@ -238,13 +270,25 @@ public sealed class PetReplyBubble
     {
         ShowAgentReply("Agent 正在生成回复…");
         ShowAgentReply("朗读中的回复");
-        HideTransient();
+        FollowPet();
         AgentReadingFinished("上一条回复");
         if (!IsOpen || timer.IsEnabled) throw new InvalidOperationException("Agent reply dismissed before reading finished.");
         AgentReadingFinished("朗读中的回复");
-        if (!IsOpen || !timer.IsEnabled) throw new InvalidOperationException("Agent reply did not start closing after reading.");
+        if (!IsOpen || !timer.IsEnabled || timer.Interval.TotalSeconds != 3)
+            throw new InvalidOperationException("Agent reply did not stay for three seconds after reading.");
         ((Button)shortcuts.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (IsOpen || timer.IsEnabled) throw new InvalidOperationException("Agent reply could not be dismissed manually.");
+
+        Show("普通回复");
+        HoldForReading();
+        FollowPet();
+        HideWorkApproval();
+        if (!IsOpen || timer.IsEnabled) throw new InvalidOperationException("Normal reply dismissed during reading.");
+        ReadingFinished("普通回复");
+        FollowPet();
+        if (!IsOpen || !timer.IsEnabled || timer.Interval.TotalSeconds != 3)
+            throw new InvalidOperationException("Normal reply did not stay for three seconds after reading.");
+        Hide();
     }
 }
 
@@ -280,9 +324,12 @@ public sealed class PetChat : Window
     private bool sending;
     private bool closed;
     internal bool IsEngaged { get { return IsVisible || sending; } }
+    internal bool IsBusy { get { return sending || listening; } }
     public event Action<string> ReplyReceived;
     internal event Action<string> AgentReplyReceived;
     internal event Action<string> AgentReadingCompleted;
+    internal event Action ReplyReadingStarted;
+    internal event Action<string> ReplyReadingCompleted;
     internal event Action<string, IReadOnlyList<PetChatProtocol.WebSource>> WebReplyReceived;
     internal Func<string, Task<bool>> ConfirmDesktopAction;
 
@@ -373,15 +420,20 @@ public sealed class PetChat : Window
 
     public void OpenInput()
     {
+        PlaceNextToPet();
+        if (!IsVisible) Show();
+        Activate();
+        input.Focus();
+    }
+
+    internal void PlaceNextToPet()
+    {
         var owner = Owner;
         var work = SystemParameters.WorkArea;
         double left = owner.Left + owner.Width * .78;
         if (left + Width > work.Right) left = owner.Left + owner.Width * .20 - Width;
         Left = Math.Max(work.Left, Math.Min(work.Right - Width, left));
         Top = Math.Max(work.Top, Math.Min(work.Bottom - Height, owner.Top + owner.Height * .27));
-        if (!IsVisible) Show();
-        Activate();
-        input.Focus();
     }
 
     internal void DismissInput()
@@ -409,9 +461,16 @@ public sealed class PetChat : Window
             throw new InvalidOperationException("Chat input or microphone button was not shown.");
         Notify("你好，有什么想聊的？");
     }
-    private async System.Threading.Tasks.Task SendAsync()
+    private System.Threading.Tasks.Task SendAsync() { return SendQuestionAsync(input.Text.Trim()); }
+
+    internal async System.Threading.Tasks.Task SendScheduledAsync(string task)
     {
-        string question = input.Text.Trim();
+        try { await SendQuestionAsync(task, true); }
+        catch (Exception) { Notify("定时任务执行失败，请检查对话设置后重试。"); }
+    }
+
+    private async System.Threading.Tasks.Task SendQuestionAsync(string question, bool scheduled = false)
+    {
         if (sending || listening || question.Length == 0) return;
         if (history.Count == 0)
         {
@@ -432,6 +491,11 @@ public sealed class PetChat : Window
             await SearchAsync(question, query);
             return;
         }
+        if (!preferences.DesktopActions && PetDesktop.IsCloudMusicRequest(question))
+        {
+            Notify("请先在设置里开启「允许电脑操作」，再打开网易云音乐。");
+            return;
+        }
         string localError = null;
         var direct = preferences.DesktopActions ? PetDesktop.Direct(question, out localError) : null;
         if (localError != null && direct == null)
@@ -443,7 +507,7 @@ public sealed class PetChat : Window
         {
             sending = true;
             Hide();
-            try { await RunDesktopAction(direct, question); }
+            try { await RunDesktopAction(direct, question, scheduled); }
             finally { sending = false; }
             return;
         }
@@ -598,8 +662,7 @@ public sealed class PetChat : Window
                             WebReplyReceived(reply.Text, reply.Sources);
                         else Notify(reply.Text);
                         if (input.Text.Trim() == question) input.Clear();
-
-                        if (preferences.ReadReplies) voice.Speak(reply.Text, preferences.VoiceName, preferences.VoiceRate);
+                        SpeakReply(reply.Text);
                         return;
                     }
                 }
@@ -668,10 +731,12 @@ public sealed class PetChat : Window
         finally { sending = false; }
     }
 
-    private async Task RunDesktopAction(PetDesktopAction requested, string question)
+    private async Task RunDesktopAction(PetDesktopAction requested, string question, bool scheduled = false)
     {
         var confirm = ConfirmDesktopAction;
-        if (confirm == null || !await confirm(requested.Description) || closed || !preferences.DesktopActions) return;
+        if (closed || !preferences.DesktopActions) return;
+        if (!scheduled && (confirm == null || !await confirm(requested.Description))) return;
+        if (closed || !preferences.DesktopActions) return;
         string result = requested.Execute();
         Notify(result);
         if (input.Text.Trim() == question) input.Clear();
@@ -718,7 +783,7 @@ public sealed class PetChat : Window
             PetChatLog.Append("workbuddy", "assistant", reply, null);
             Notify(reply);
             if (input.Text.Trim() == question) input.Clear();
-            if (preferences.ReadReplies) voice.Speak(reply, preferences.VoiceName, preferences.VoiceRate);
+            SpeakReply(reply);
         }
         catch (Exception ex)
         {
@@ -727,6 +792,18 @@ public sealed class PetChat : Window
             if (!closed) Notify("WorkBuddy 对话未完成，请稍后重试。");
         }
         finally { sending = false; }
+    }
+
+    private void SpeakReply(string text)
+    {
+        if (!preferences.ReadReplies || String.IsNullOrWhiteSpace(text)) return;
+        var started = ReplyReadingStarted;
+        if (started != null) started();
+        voice.Speak(text, preferences.VoiceName, preferences.VoiceRate, finished: () =>
+        {
+            var completed = ReplyReadingCompleted;
+            if (completed != null) completed(text);
+        });
     }
 
     private async System.Threading.Tasks.Task SendAgentAsync(string question)

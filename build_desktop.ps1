@@ -20,6 +20,8 @@ $refs += [Reflection.Assembly]::Load('System.Runtime, Version=4.0.0.0, Culture=n
 $refs += @('Windows.Foundation.winmd','Windows.Media.winmd','Windows.Storage.winmd') | ForEach-Object { Join-Path $winmd $_ }
 $sources = @(Get-ChildItem -LiteralPath $desktop -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 $compile = @('/nologo','/target:winexe','/platform:x64','/optimize+','/unsafe','/codepage:65001',
+    ('/win32icon:' + (Join-Path $desktop 'pal.ico')),
+    ('/resource:' + (Join-Path $desktop 'pal.ico') + ',PalIcon'),
     ('/out:' + (Join-Path $desktop 'EX-PAL.exe'))) +
     @($refs | ForEach-Object { '/reference:' + $_ }) + $sources
 & (Join-Path $framework 'csc.exe') @compile

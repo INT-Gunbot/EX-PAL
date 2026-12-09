@@ -117,7 +117,7 @@ internal static class PetDesktop
         if (target.Length <= 90 && target.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
         {
             var application = InstalledApp(target, out error);
-            if (application != null || namedApp || NormalizeApp(target) == "QQ音乐") return application;
+            if (application != null || namedApp || (NormalizeApp(target) == "QQ音乐" || NormalizeApp(target) == "网易云音乐")) return application;
             error = null;
         }
         string directTarget = Unquote(target);
@@ -148,9 +148,17 @@ internal static class PetDesktop
         return null;
     }
 
+    internal static bool IsCloudMusicRequest(string message)
+    {
+        string request = message.Trim().TrimEnd('。', '！', '!', '？', '?');
+        return request == "打开网易云" || request == "打开网易云音乐" ||
+            request == "帮我打开网易云" || request == "帮我打开网易云音乐";
+    }
+
     private static string NormalizeApp(string name)
     {
         string trimmed = String.Concat((name ?? "").Where(c => !Char.IsWhiteSpace(c))).ToUpperInvariant();
+        if (trimmed == "网易云" || trimmed == "CLOUDMUSIC") return "网易云音乐";
         return trimmed == "扣扣音乐" || trimmed == "企鹅音乐" ? "QQ音乐" : trimmed;
     }
 
@@ -203,6 +211,28 @@ internal static class PetDesktop
         if (item != null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
     }
 
+    private static readonly Dictionary<string, DateTime> lastPlayerLaunch =
+        new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+    private static string PlayerExecutable(string id, string processName)
+    {
+        const string programFiles = "{6D809377-6AF0-444B-8957-A3773F02200E}";
+        const string programFilesX86 = "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}";
+        if (String.IsNullOrWhiteSpace(id) || !String.Equals(Path.GetFileName(id), processName + ".exe", StringComparison.OrdinalIgnoreCase)) return null;
+        foreach (var folder in new[] {
+            new KeyValuePair<string, Environment.SpecialFolder>(programFiles, Environment.SpecialFolder.ProgramFiles),
+            new KeyValuePair<string, Environment.SpecialFolder>(programFilesX86, Environment.SpecialFolder.ProgramFilesX86) })
+        {
+            string prefix = folder.Key + "\\";
+            if (!id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            string relative = id.Substring(prefix.Length);
+            if (Path.IsPathRooted(relative) || relative.Split('\\').Contains("..")) return null;
+            string path = Path.Combine(Environment.GetFolderPath(folder.Value), relative);
+            return File.Exists(path) ? path : null;
+        }
+        return null;
+    }
+
     internal static PetDesktopAction InstalledApp(string name, out string error)
     {
         error = "开始菜单里找不到这个应用。请使用应用在开始菜单里的完整名称。";
@@ -213,6 +243,28 @@ internal static class PetDesktop
             return WithApp<PetDesktopAction>(name, null, (item, label, id) => new PetDesktopAction("打开应用「" + label + "」？", () =>
                 WithApp<string>(label, id, (current, currentName, currentId) =>
                 {
+                    string player = NormalizeApp(currentName);
+                    string processName = player == "网易云音乐" ? "cloudmusic" : player == "QQ音乐" ? "QQMusic" : null;
+                    if (processName != null)
+                    {
+                        var running = Process.GetProcessesByName(processName);
+                        try
+                        {
+                            if (running.Length != 0) return currentName + "已在运行。若窗口未显示，请查看系统托盘。";
+                        }
+                        finally { foreach (var process in running) process.Dispose(); }
+                        DateTime previous;
+                        if (lastPlayerLaunch.TryGetValue(processName, out previous) &&
+                            DateTime.UtcNow - previous < TimeSpan.FromSeconds(15))
+                            return "刚提交过启动请求，请等" + currentName + "打开。";
+                        string executable = PlayerExecutable(currentId, processName);
+                        if (executable == null) current.InvokeVerb();
+                        else using (Process.Start(new ProcessStartInfo(executable) {
+                            UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(executable)
+                        })) { }
+                        lastPlayerLaunch[processName] = DateTime.UtcNow;
+                        return "已请求启动" + currentName + "。";
+                    }
                     current.InvokeVerb();
                     return "已打开" + currentName + "。";
                 }) ?? "找不到刚才确认的应用，请重试。"));

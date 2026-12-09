@@ -16,7 +16,31 @@ using System.Text.RegularExpressions;
 internal static class PetWorkBuddyChat
 {
     internal const string DefaultModel = "hy4flash-free";
-    internal const string LoginCommand = "codebuddy";
+    internal const string SignInHelp = "WorkBuddy CLI 需要单独授权。请点「登录 CLI」，完成浏览器授权后再测试连接。";
+
+    private static string InstalledCli()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "npm", "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy");
+    }
+
+    internal static string OpenCliLogin()
+    {
+        string script = InstalledCli();
+        string node = NodePath();
+        if (!File.Exists(script) || node == null)
+            return "请先按 WorkBuddy 官方安装指南安装独立 CLI，再点「登录 CLI」。";
+        try
+        {
+            using (Process.Start(new ProcessStartInfo(node, Quote(script))
+                { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() })) { }
+            return "请在 CLI 窗口按提示登录，完成后回来测试连接。";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "无法启动 WorkBuddy CLI，请检查安装。";
+        }
+    }
 
     private static readonly Regex ActionMark = new Regex(@"<\s*action\s*:\s*([A-Za-z0-9_-]+)\s*>",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -25,6 +49,7 @@ internal static class PetWorkBuddyChat
     {
         string overridePath = Environment.GetEnvironmentVariable("EX_PAL_CLI_SCRIPT");
         if (!String.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath)) return overridePath;
+        if (File.Exists(InstalledCli())) return InstalledCli();
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Programs", "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy");
     }
@@ -170,7 +195,8 @@ internal static class PetWorkBuddyChat
             start.Environment.Remove(key);
         // This build only ships the lite-wb bundle. Without this switch the CLI tries
         // to load a missing dist/codebuddy module and exits before reading any input.
-        start.Environment["CODEBUDDY_FORCE_LITE_WB_BUNDLE"] = "1";
+        if (script.IndexOf("app.asar.unpacked", StringComparison.OrdinalIgnoreCase) >= 0)
+            start.Environment["CODEBUDDY_FORCE_LITE_WB_BUNDLE"] = "1";
 
         string stdout = "", stderr = "";
         try
@@ -188,6 +214,11 @@ internal static class PetWorkBuddyChat
                 }
                 stdout = outTask.Result ?? "";
                 stderr = errTask.Result ?? "";
+                if ((stdout + stderr).IndexOf("Authentication required", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    error = SignInHelp;
+                    return null;
+                }
                 if (process.ExitCode != 0 && String.IsNullOrWhiteSpace(stdout))
                 {
                     error = "WorkBuddy CLI 退出码 " + process.ExitCode + "。";
@@ -203,11 +234,6 @@ internal static class PetWorkBuddyChat
         }
 
         string combined = stdout + "\n" + stderr;
-        if (combined.IndexOf("Authentication required", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            error = "请先在普通终端运行一次 " + LoginCommand + " 并完成浏览器登录，再回来聊天。";
-            return null;
-        }
         if (combined.IndexOf("EADDRINUSE", StringComparison.OrdinalIgnoreCase) >= 0)
         {
             error = "CLI 本地端口被占用，请稍后重试。";

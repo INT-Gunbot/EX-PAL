@@ -19,6 +19,8 @@ internal sealed class PetApp : IDisposable
 {
     private const string GaiaEpisode = "https://www.bilibili.com/bangumi/play/ep403079?from_spmid=666.25.episode.0";
     private const int ChatHotkeyId = 0x455850;
+    private const int VoiceHotkeyId = ChatHotkeyId + 1;
+    private bool voiceHotkeyRegistered;
     private const int HotkeyMessage = 0x0312;
     private const uint ModifierControl = 0x0002;
     private const uint NoRepeat = 0x4000;
@@ -80,6 +82,8 @@ internal sealed class PetApp : IDisposable
         Rect work = SystemParameters.WorkArea;
         window = new Window
         {
+            Icon = System.Windows.Media.Imaging.BitmapFrame.Create(
+                typeof(PetApp).Assembly.GetManifestResourceStream("PalIcon")),
             Title = "EX-PAL 桌宠", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
             AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false, Topmost = true,
             Width = size, Height = size, WindowStartupLocation = WindowStartupLocation.Manual,
@@ -99,10 +103,15 @@ internal sealed class PetApp : IDisposable
         {
             var handle = new WindowInteropHelper(window).Handle;
             hotkeyRegistered = RegisterHotKey(handle, ChatHotkeyId, ModifierControl | NoRepeat, (uint)KeyInterop.VirtualKeyFromKey(Key.N));
+            voiceHotkeyRegistered = RegisterHotKey(handle, VoiceHotkeyId, ModifierControl | NoRepeat, (uint)KeyInterop.VirtualKeyFromKey(Key.M));
             hotkeySource = HwndSource.FromHwnd(handle);
             hotkeySource.AddHook(HandleWindowMessage);
         };
-        window.LocationChanged += delegate { bubble.HideTransient(); };
+        window.LocationChanged += delegate
+        {
+            bubble.FollowPet();
+            if (chat != null && chat.IsVisible) chat.PlaceNextToPet();
+        };
         surface.MouseLeftButtonDown += PetMouseDown;
         surface.PreviewMouseDown += PetMiddleClick;
         surface.MouseMove += (sender, e) =>
@@ -183,17 +192,24 @@ internal sealed class PetApp : IDisposable
 
     private void OpenChat()
     {
+        EnsureChat();
+        chat.OpenInput();
+    }
+
+    private void EnsureChat()
+    {
         if (chat == null)
         {
             chat = new PetChat(window, preferences, name => Start(name, false, true), pet.SetSpeechMouth);
             chat.ReplyReceived += bubble.Show;
             chat.AgentReplyReceived += bubble.ShowAgentReply;
             chat.AgentReadingCompleted += bubble.AgentReadingFinished;
+            chat.ReplyReadingStarted += bubble.HoldForReading;
+            chat.ReplyReadingCompleted += bubble.ReadingFinished;
             chat.WebReplyReceived += bubble.ShowWithSources;
             chat.ConfirmDesktopAction = ConfirmDesktop;
             chat.Closed += delegate { chat = null; };
         }
-        chat.OpenInput();
     }
 
     private IntPtr HandleWindowMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -201,13 +217,22 @@ internal sealed class PetApp : IDisposable
         if (message == HotkeyMessage && wParam.ToInt32() == ChatHotkeyId)
         {
             handled = true;
+            if (chat != null && chat.IsVisible) chat.DismissInput();
+            else OpenChat();
+        }
+        if (message == HotkeyMessage && wParam.ToInt32() == VoiceHotkeyId)
+        {
+            handled = true;
             OpenChat();
+            chat.BeginVoiceInput();
         }
         return IntPtr.Zero;
     }
 
     private System.Threading.Tasks.Task<bool> ConfirmDesktop(string description)
     {
+        if (!preferences.DesktopActions) return System.Threading.Tasks.Task.FromResult(false);
+        if (preferences.DesktopWithoutConfirmation) return System.Threading.Tasks.Task.FromResult(true);
         return previous != null && previous.Phase == WorkPhase.Waiting
             ? System.Threading.Tasks.Task.FromResult(false) : bubble.ConfirmDesktop(description);
     }
@@ -372,8 +397,22 @@ internal sealed class PetApp : IDisposable
         }
     }
 
+    private readonly PetSchedule schedule = new PetSchedule();
+    private readonly Queue<string> scheduledQueue = new Queue<string>();
+
+    private async void RunScheduledTask(string task)
+    {
+        EnsureChat();
+        await chat.SendScheduledAsync(task);
+    }
+
     private void Tick()
     {
+        foreach (string task in schedule.Poll(preferences.ScheduledTasks, DateTime.Now))
+            scheduledQueue.Enqueue(task);
+        if (scheduledQueue.Count != 0 && !bubble.HasPendingApproval &&
+            (chat == null || !chat.IsBusy))
+            RunScheduledTask(scheduledQueue.Dequeue());
         if (preferences.FollowMusic && media.Playing()) lastMusic = DateTime.UtcNow;
         bool music = preferences.FollowMusic && (DateTime.UtcNow - lastMusic).TotalSeconds < 3;
         bool game = preferences.FollowGames && games.Active(preferences.ExtraGames);
@@ -403,7 +442,7 @@ internal sealed class PetApp : IDisposable
         if (changed)
         {
             waitingMotionPending = urgent;
-            if (previous != null && previous.Phase == WorkPhase.Waiting && !urgent) bubble.HideTransient();
+            if (previous != null && previous.Phase == WorkPhase.Waiting && !urgent) bubble.HideWorkApproval();
             if (work != null && (urgent || terminal || ordinaryCue))
             {
                 string phaseText = PalPreferences.WorkLabels[Array.IndexOf(PalPreferences.WorkPhases, work.Phase.ToString())];
@@ -688,6 +727,7 @@ internal sealed class PetApp : IDisposable
     public void Dispose()
     {
         if (hotkeySource != null) hotkeySource.RemoveHook(HandleWindowMessage);
+        if (voiceHotkeyRegistered) UnregisterHotKey(new WindowInteropHelper(window).Handle, VoiceHotkeyId);
         if (hotkeyRegistered) UnregisterHotKey(new WindowInteropHelper(window).Handle, ChatHotkeyId);
         if (agents != null) agents.Dispose();
         pet.Dispose();

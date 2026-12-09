@@ -129,7 +129,13 @@ internal sealed class PetSpeech : IDisposable
     internal static void WarmupWorker()
     {
         if (!HasWorker) return;
-        try { Worker.Ready(); }
+        try
+        {
+            Worker.Ready();
+            // Load the Kokoro model now, in the background at startup, so the first
+            // spoken reply does not pay the multi-second model initialization cost.
+            Worker.Synthesize("warmup", null, 0, "", 0, "", 60000);
+        }
         catch (Exception ex)
         {
             try
@@ -238,12 +244,50 @@ internal sealed class PetSpeech : IDisposable
                 var chunks = SpeechChunks(text);
                 if (chunks.Count > 1)
                 {
-                    byte[] whole = await Task.Run(() => PrefetchWaves(chunks, voice, rate, reference, kokoroSid, piper, edgeVoice, run.Token));
+                    // Kokoro synthesis time scales with text length (~1.3s for 3 chars,
+                    // ~4s for 16). Split an overlong opening at its first comma so the
+                    // first sound arrives sooner; the tail is queued as the next chunk.
+                    if (chunks[0].Length > 12)
+                    {
+                        for (int i = 6; i < chunks[0].Length && i < 16; i++)
+                        {
+                            if ("，,、".IndexOf(chunks[0][i]) >= 0)
+                            {
+                                chunks.Insert(1, chunks[0].Substring(i + 1));
+                                chunks[0] = chunks[0].Substring(0, i + 1);
+                                break;
+                            }
+                        }
+                    }
+                    // The TTS worker processes requests serially, so the opening MUST be
+                    // queued first. Queueing background chunks before it made the opening
+                    // wait behind every other sentence. Give the opening a short head start
+                    // so its request reaches the worker before the rest are queued.
+                    string opening = chunks[0];
+                    Task<byte[]> firstTask = Task.Run(() =>
+                        MakeWave(opening, voice, rate, reference, kokoroSid, piper, edgeVoice, run.Token));
+                    await Task.Delay(60);
+                    var pending = new List<Task<byte[]>>();
+                    for (int i = 1; i < chunks.Count; i++)
+                    {
+                        string piece = chunks[i];
+                        pending.Add(Task.Run(() =>
+                            MakeWave(piece, voice, rate, reference, kokoroSid, piper, edgeVoice, run.Token)));
+                    }
+                    byte[] first = await firstTask;
                     if (run.IsCancellationRequested) return;
-                    if (whole != null)
+                    if (first != null)
                     {
                         spoken = true;
-                        await PlayWaveAsync(whole, run.Token);
+                        await PlayWaveAsync(first, run.Token);
+                        foreach (Task<byte[]> task in pending)
+                        {
+                            byte[] next;
+                            try { next = await task; }
+                            catch (OperationCanceledException) { return; }
+                            if (run.IsCancellationRequested) return;
+                            if (next != null) await PlayWaveAsync(next, run.Token);
+                        }
                     }
                 }
                 if (!spoken)
@@ -268,8 +312,6 @@ internal sealed class PetSpeech : IDisposable
                 if (run.IsCancellationRequested || wave == null) return;
                 await PlayWaveAsync(wave, run.Token);
             }
-            if (run.IsCancellationRequested) return;
-            if (finished != null) finished();
         }
         catch (Exception ex)
         {
@@ -285,8 +327,10 @@ internal sealed class PetSpeech : IDisposable
         }
         finally
         {
+            bool notify = !run.IsCancellationRequested;
             if (synthesis == run) synthesis = null;
             run.Dispose();
+            if (notify && finished != null) finished();
         }
     }
 
